@@ -25,8 +25,25 @@ find_package(rmcs_executor REQUIRED)
 find_package(rmcs_msgs REQUIRED)
 find_package(spdlog REQUIRED)
 find_package(yaml-cpp REQUIRED)
-set(OpenVINO_DIR "/opt/intel/openvino_2024.6.0/runtime/cmake/" CACHE PATH "OpenVINO CMake directory")
-find_package(OpenVINO REQUIRED COMPONENTS Runtime)
+find_package(OpenVINO QUIET COMPONENTS Runtime)
+
+set(SP_VISION_25_TARGET_ARCH "${RMCS_TARGET_ARCH}")
+if(NOT SP_VISION_25_TARGET_ARCH)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(SP_VISION_25_TARGET_ARCH arm64)
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
+    set(SP_VISION_25_TARGET_ARCH amd64)
+  endif()
+endif()
+
+set(SP_VISION_25_WITH_OPENVINO ${OpenVINO_FOUND})
+if(NOT SP_VISION_25_WITH_OPENVINO)
+  if(SP_VISION_25_TARGET_ARCH STREQUAL "arm64")
+    message(WARNING "OpenVINO was not found for arm64; building inert sp_vision_25 bridge stubs")
+  else()
+    message(FATAL_ERROR "OpenVINO was not found. Install OpenVINO or set OpenVINO_DIR.")
+  endif()
+endif()
 
 include(GNUInstallDirs)
 
@@ -34,19 +51,34 @@ include_directories(${EIGEN3_INCLUDE_DIR})
 include_directories(${OpenCV_INCLUDE_DIRS})
 include_directories(${PROJECT_SOURCE_DIR})
 
-add_subdirectory(tools)
-add_subdirectory(io)
-add_subdirectory(tasks/auto_aim)
-add_subdirectory(tasks/omniperception)
+if(SP_VISION_25_WITH_OPENVINO)
+  add_subdirectory(tools)
+  add_subdirectory(io)
+  add_subdirectory(tasks/auto_aim)
+  add_subdirectory(tasks/omniperception)
+endif()
+
+set(SP_VISION_25_SOURCES)
+set(SP_VISION_25_OBJECTS)
+if(SP_VISION_25_WITH_OPENVINO)
+  list(APPEND SP_VISION_25_SOURCES
+    src/sp_vision_bridge.cpp
+    src/sp_vision_response_test_bridge.cpp
+  )
+  list(APPEND SP_VISION_25_OBJECTS
+    $<TARGET_OBJECTS:tools>
+    $<TARGET_OBJECTS:auto_aim>
+    $<TARGET_OBJECTS:omniperception>
+  )
+else()
+  list(APPEND SP_VISION_25_SOURCES src/sp_vision_bridge_unavailable.cpp)
+endif()
 
 add_library(
   ${PROJECT_NAME}
   SHARED
-  src/sp_vision_bridge.cpp
-  src/sp_vision_response_test_bridge.cpp
-  $<TARGET_OBJECTS:tools>
-  $<TARGET_OBJECTS:auto_aim>
-  $<TARGET_OBJECTS:omniperception>
+  ${SP_VISION_25_SOURCES}
+  ${SP_VISION_25_OBJECTS}
 )
 
 target_include_directories(
@@ -56,16 +88,20 @@ target_include_directories(
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${PROJECT_NAME}>
 )
 
-target_link_libraries(
-  ${PROJECT_NAME}
-  sp_vision_25_io
-  fmt::fmt
-  spdlog::spdlog
-  yaml-cpp
-  openvino::runtime
-  tinympcstatic
-  ${OpenCV_LIBS}
-)
+if(SP_VISION_25_WITH_OPENVINO)
+  target_link_libraries(
+    ${PROJECT_NAME}
+    sp_vision_25_io
+    fmt::fmt
+    spdlog::spdlog
+    yaml-cpp
+    openvino::runtime
+    tinympcstatic
+    ${OpenCV_LIBS}
+  )
+else()
+  target_link_libraries(${PROJECT_NAME} Eigen3::Eigen)
+endif()
 
 ament_target_dependencies(
   ${PROJECT_NAME}
@@ -104,18 +140,22 @@ install(FILES readme.md DESTINATION share/${PROJECT_NAME})
 ament_export_include_directories(${CMAKE_INSTALL_INCLUDEDIR}/${PROJECT_NAME})
 ament_export_dependencies(
   Eigen3
-  OpenCV
-  OpenVINO
   ament_index_cpp
-  fmt
-  hikcamera
   pluginlib
   rclcpp
   rmcs_description
   rmcs_executor
   rmcs_msgs
-  spdlog
-  yaml-cpp
 )
+if(SP_VISION_25_WITH_OPENVINO)
+  ament_export_dependencies(
+    OpenCV
+    OpenVINO
+    fmt
+    hikcamera
+    spdlog
+    yaml-cpp
+  )
+endif()
 
 ament_package()
